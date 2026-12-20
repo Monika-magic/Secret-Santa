@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Secret Santa, Sorted — Blind Draw & Dropout Repair on AWS
+
+Resources:
+  SantaTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: SecretSantaGroups
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: groupId
+          AttributeType: S
+        - AttributeName: giverId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: groupId
+          KeyType: HASH
+        - AttributeName: giverId
+          KeyType: RANGE
+
+  WishlistBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "secret-santa-wishlists-${AWS::AccountId}"
+
+  DropoutAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: SecretSantaDropoutAlerts
+
+  SantaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs20.x
+      Handler: src/core.handler
+      CodeUri: .
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantaTable
+        - S3WritePolicy:
+            BucketName: !Ref WishlistBucket
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt DropoutAlertsTopic.TopicName
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref SantaTable
+          BUCKET_NAME: !Ref WishlistBucket
+          TOPIC_ARN: !Ref DropoutAlertsTopic
+      Events:
+        CreateDraw:
+          Type: HttpApi
+          Properties: { Path: /draw, Method: POST }
+        RevealMatch:
+          Type: HttpApi
+          Properties: { Path: /reveal, Method: GET }
+        HandleDropout:
+          Type: HttpApi
+          Properties: { Path: /dropout, Method: POST }
